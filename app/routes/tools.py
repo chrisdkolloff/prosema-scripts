@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.accounting_rombro_export import EXPORT_DIR, parse_export_date
 from app.article_templates import (
     catalogue_for_display,
     download_filename,
@@ -25,12 +26,10 @@ from app.batch_upload import (
     create_manual_batch,
 )
 from app.db import get_db
-from app.models import ArticleBatch, ArticleBatchRow
-from app.snapshots import format_snapshot_timestamp
-from app.accounting_rombro_export import EXPORT_DIR, parse_export_date
 from app.jobs import enqueue
-from app.models import Job
+from app.models import ArticleBatch, ArticleBatchRow, Job
 from app.routes.jobs import _job_status_context, _job_status_response
+from app.snapshots import format_snapshot_timestamp
 from app.weclapp import SETTINGS_PATH, check_weclapp_access, format_dt
 
 router = APIRouter()
@@ -266,7 +265,6 @@ def buchhaltung_export_start(
     db: Session = Depends(get_db),
     date_from: str = Form(...),
     date_to: str = Form(...),
-    include_storno: str | None = Form(None),
     include_drafts: str | None = Form(None),
 ) -> Response:
     access = check_weclapp_access(db, user["oid"])
@@ -281,7 +279,6 @@ def buchhaltung_export_start(
         ctx["form_error"] = str(exc)
         ctx["form_date_from"] = date_from
         ctx["form_date_to"] = date_to
-        ctx["form_include_storno"] = include_storno in {"1", "true", "on"}
         ctx["form_include_drafts"] = include_drafts in {"1", "true", "on"}
         return request.app.state.templates.TemplateResponse(
             request,
@@ -297,7 +294,6 @@ def buchhaltung_export_start(
             "artifact_id": artifact_id,
             "date_from": date_from.strip(),
             "date_to": date_to.strip(),
-            "include_storno": include_storno in {"1", "true", "on"},
             "include_drafts": include_drafts in {"1", "true", "on"},
         },
         user,
@@ -324,6 +320,9 @@ def buchhaltung_export_download(
         raise HTTPException(status_code=404, detail="Export nicht gefunden")
     if job.status != "succeeded" or not job.result:
         raise HTTPException(status_code=409, detail="Export noch nicht fertig")
+
+    if job.result.get("download_ready") is not True:
+        raise HTTPException(status_code=409, detail="Nur vollständig geprüfte Exporte sind verfügbar. Export neu starten.")
 
     artifact_id = str(job.result.get("artifact_id") or "")
     try:

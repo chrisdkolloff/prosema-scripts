@@ -7,17 +7,22 @@
   hx-swap="outerHTML"
   {% endif %}
 >
+  {% set rombro = job.job_type == "weclapp_accounting_rombro_export" %}
+  {% set rombro_blocked = rombro and job.status == "succeeded" and (not job.result or not job.result.get("download_ready")) %}
   <p>
     <span class="text-body-secondary">Status</span>
-    <strong>{{ status_label }}</strong>
+    <strong>{{ "Nicht zur Übergabe freigegeben" if rombro_blocked else status_label }}</strong>
   </p>
-  {% if job.status == "succeeded" and job.result and job.result.get("message") %}
+  {% if job.status == "succeeded" and job.result and job.result.get("message") and (not rombro_blocked or job.result.get("download_ready") is sameas false) %}
   <p>{{ job.result.get("message") }}</p>
   {% endif %}
-  {% if job.status == "succeeded" and job.job_type == "weclapp_accounting_rombro_export" %}
+  {% if rombro and job.status == "succeeded" and not rombro_blocked %}
   <p>
     <a class="btn btn-primary" href="/buchhaltung-export/datei/{{ job.id }}">CSV herunterladen</a>
   </p>
+  {% endif %}
+  {% if rombro_blocked and (not job.result or job.result.get("download_ready") is not sameas false) %}
+  <p class="text-body-secondary small">Bitte den Export neu starten, um ihn mit der Vollständigkeitsprüfung zu erzeugen.</p>
   {% endif %}
   {% if job.status == "succeeded" and job.result and job.result.get("warnings") %}
   <details class="mt-2">
