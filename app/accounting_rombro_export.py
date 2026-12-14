@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import logging
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
@@ -81,7 +82,7 @@ def format_rombro_date(transaction_date_ms: int) -> str:
 def _parse_amount(raw: object) -> Decimal:
     if isinstance(raw, Decimal):
         return raw
-    text = str(raw or "").strip()
+    text = str(raw if raw is not None else "").strip()
     if not text:
         raise InvalidOperation(text)
     return Decimal(text)
@@ -140,31 +141,98 @@ def fetch_accounting_transactions(
     for row in rows:
         if not include_storno and row.get("reverseTransaction"):
             continue
-        if not include_drafts:
-            if row.get("draft") or row.get("status") == "DRAFT":
-                continue
+        if not include_drafts and (row.get("draft") or row.get("status") == "DRAFT"):
+            continue
         filtered.append(row)
     return filtered
 
 
-def _account_number(account_id: str, lookup: dict[str, str], warnings: list[str], ctx: str) -> str:
-    number = lookup.get(account_id)
-    if not number:
-        warnings.append(f"{ctx}: Kontonummer für ledgerAccount {account_id} unbekannt.")
-        return ""
-    return number
-
-
-def _split_details(
-    details: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    debits = [d for d in details if d.get("debitCredit") == "DEBIT"]
-    credits = [d for d in details if d.get("debitCredit") == "CREDIT"]
+def _resolve_postings(
+    details: list[dict[str, Any]], lookup: dict[str, str]
+) -> tuple[list[tuple[str, Decimal, str]], list[tuple[str, Decimal, str]]]:
+    debits: list[tuple[str, Decimal, str]] = []
+    credits: list[tuple[str, Decimal, str]] = []
+    for detail in details:
+        side = detail.get("debitCredit")
+        if side not in ("DEBIT", "CREDIT"):
+            raise ValueError("Unbekannte Soll/Haben-Seite")
+        try:
+            amount = _parse_amount(detail.get("amount"))
+        except InvalidOperation as exc:
+            raise ValueError("Ungültiger Buchungsbetrag") from exc
+        if not amount.is_finite() or amount < 0:
+            raise ValueError("Ungültiger oder negativer Buchungsbetrag")
+        if not amount:
+            continue
+        account_id = str(detail.get("accountId") or "")
+        number = lookup.get(account_id)
+        if not number:
+            raise ValueError(f"Kontonummer für ledgerAccount {account_id} unbekannt")
+        entries = debits if side == "DEBIT" else credits
+        entries.append((number, amount, str(detail.get("description") or "").strip()))
     return debits, credits
 
 
-def _detail_amount(detail: dict[str, Any]) -> Decimal:
-    return _parse_amount(detail.get("amount"))
+def _balanced_pairs(debits, credits, total: Decimal):
+    """Decompose the journal into CSV pairs, never pairing an account with itself.
+
+    This preserves every posting by account and side. It is a transport
+    decomposition for CSV, not an inference of original counteraccounts.
+    The residual graph can reassign earlier tentative pairings.
+    """
+    source, sink = 0, 1
+    debit_nodes = list(range(2, 2 + len(debits)))
+    credit_nodes = list(range(2 + len(debits), 2 + len(debits) + len(credits)))
+    graph: dict[int, dict[int, Decimal]] = {
+        node: {} for node in [source, sink, *debit_nodes, *credit_nodes]
+    }
+    zero = Decimal(0)
+
+    def edge(start, end, capacity):
+        graph[start][end] = capacity
+        graph[end][start] = zero
+
+    for node, (_, amount, _) in zip(debit_nodes, debits, strict=True):
+        edge(source, node, amount)
+    for node, (_, amount, _) in zip(credit_nodes, credits, strict=True):
+        edge(node, sink, amount)
+    edges = []
+    for i, (soll, debit_amount, _) in enumerate(debits):
+        # Prefer exact-amount matches; use original journal order for ties.
+        order = sorted(range(len(credits)), key=lambda j: credits[j][1] != debit_amount)
+        for j in order:
+            if soll != credits[j][0]:
+                d, c = debit_nodes[i], credit_nodes[j]
+                edge(d, c, min(debit_amount, credits[j][1]))
+                edges.append((i, j, d, c))
+
+    remaining = total
+    while remaining:
+        previous = {source: source}
+        pending = deque([source])
+        while pending and sink not in previous:
+            start = pending.popleft()
+            for end, capacity in graph[start].items():
+                if capacity > 0 and end not in previous:
+                    previous[end] = start
+                    pending.append(end)
+        if sink not in previous:
+            raise ValueError("Keine saldengleiche Aufteilung ohne Buchung auf dasselbe Konto")
+        end = sink
+        amount = remaining
+        while end != source:
+            start = previous[end]
+            amount = min(amount, graph[start][end])
+            end = start
+        end = sink
+        while end != source:
+            start = previous[end]
+            graph[start][end] -= amount
+            graph[end][start] += amount
+            end = start
+        remaining -= amount
+
+    return [(i, j, graph[c][d]) for i, j, d, c in edges if graph[c][d]]
 
 
 def transaction_to_rombro_rows(
@@ -174,106 +242,58 @@ def transaction_to_rombro_rows(
     currency_lookup: dict[str, str],
     warnings: list[str],
 ) -> list[dict[str, str]]:
-    details = list(transaction.get("transactionDetails") or [])
-    if not details:
-        ref = _belegnummer(transaction)
-        warnings.append(f"Buchung {ref or transaction.get('id')}: keine Buchungszeilen.")
+    transaction_number = str(transaction.get("transactionNumber") or "").strip()
+    transaction_id = str(transaction.get("id") or "").strip()
+    external_number = str(transaction.get("externalRecordNumber") or "").strip()
+    fallback = f"WC-TX-{transaction_number}" if transaction_number else (
+        f"WC-ID-{transaction_id}" if transaction_id else ""
+    )
+    belegnummer = external_number or fallback
+    ctx = f"Buchung {belegnummer or '(ohne Referenz)'}"
+    try:
+        if not belegnummer:
+            raise ValueError("Keine eindeutige Belegreferenz verfügbar")
+        details = transaction.get("transactionDetails") or []
+        if not details:
+            raise ValueError("Keine Buchungszeilen")
+        debits, credits = _resolve_postings(details, ledger_lookup)
+        if not debits or not credits:
+            raise ValueError("Unvollständige Soll/Haben-Zeilen")
+        debit_total = sum(amount for _, amount, _ in debits)
+        credit_total = sum(amount for _, amount, _ in credits)
+        if debit_total != credit_total:
+            raise ValueError(f"Summe Soll ({debit_total}) ≠ Haben ({credit_total})")
+        datum = format_rombro_date(int(transaction["transactionDate"]))
+        currency_id = str(transaction.get("currencyId") or "").strip()
+        currency_code = currency_lookup.get(currency_id) if currency_id else "CHF"
+        if not currency_code:
+            raise ValueError(f"Währung für currencyId {currency_id} unbekannt")
+        pairs = _balanced_pairs(debits, credits, debit_total)
+    except (ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
+        warnings.append(f"{ctx}: {exc} — übersprungen.")
         return []
 
-    debits, credits = _split_details(details)
-    if not debits or not credits:
-        ref = _belegnummer(transaction)
-        warnings.append(f"Buchung {ref or transaction.get('id')}: unvollständige Soll/Haben-Zeilen.")
-        return []
+    if not external_number:
+        warnings.append(f"{ctx}: Externe Belegnummer fehlt — Ersatzreferenz verwendet.")
 
-    belegnummer = _belegnummer(transaction)
-    if not belegnummer:
-        warnings.append(
-            f"Buchung {transaction.get('transactionNumber') or transaction.get('id')}: "
-            "externalRecordNumber fehlt — übersprungen."
-        )
-        return []
-
-    datum = format_rombro_date(int(transaction["transactionDate"]))
-    currency_code = currency_lookup.get(str(transaction.get("currencyId") or ""), "CHF")
-    wechselkurs = _format_conversion_rate(transaction, currency_code)
     base = {
         "Belegnummer": belegnummer,
         "Datum": datum,
         "Währung": currency_code,
-        "Wechselkurs": wechselkurs,
+        "Wechselkurs": _format_conversion_rate(transaction, currency_code),
         "MWST Code": "",
         "MWST Konto": "",
     }
-
-    ctx = f"Buchung {belegnummer}"
-
-    if len(debits) == 1 and len(credits) == 1:
-        debit, credit = debits[0], credits[0]
-        if _detail_amount(debit) != _detail_amount(credit):
-            warnings.append(f"{ctx}: Soll- und Haben-Betrag weichen ab — trotzdem exportiert.")
-        return [
-            _row_from_pair(
-                base,
-                debit,
-                credit,
-                ledger_lookup,
-                warnings,
-                ctx,
-                amount_side="debit",
-            )
-        ]
-
-    if len(debits) == 1 and len(credits) > 1:
-        debit = debits[0]
-        debit_total = _detail_amount(debit)
-        credit_total = sum(_detail_amount(c) for c in credits)
-        if debit_total != credit_total:
-            warnings.append(
-                f"{ctx}: Summe Haben ({credit_total}) ≠ Soll ({debit_total}) — Zeilen einzeln exportiert."
-            )
-        return [
-            _row_from_pair(
-                base,
-                debit,
-                credit,
-                ledger_lookup,
-                warnings,
-                ctx,
-                amount_side="credit",
-            )
-            for credit in credits
-        ]
-
-    if len(credits) == 1 and len(debits) > 1:
-        credit = credits[0]
-        debit_total = sum(_detail_amount(d) for d in debits)
-        credit_total = _detail_amount(credit)
-        if debit_total != credit_total:
-            warnings.append(
-                f"{ctx}: Summe Soll ({debit_total}) ≠ Haben ({credit_total}) — Zeilen einzeln exportiert."
-            )
-        return [
-            _row_from_pair(
-                base,
-                debit,
-                credit,
-                ledger_lookup,
-                warnings,
-                ctx,
-                amount_side="debit",
-            )
-            for debit in debits
-        ]
-
-    warnings.append(
-        f"{ctx}: mehrere Soll- und Haben-Zeilen — nicht automatisch zuordenbar, übersprungen."
-    )
-    return []
-
-
-def _belegnummer(transaction: dict[str, Any]) -> str:
-    return str(transaction.get("externalRecordNumber") or "").strip()
+    return [
+        {
+            **base,
+            "Beschreibung": debits[i][2] or credits[j][2],
+            "Betrag": format_rombro_amount(amount),
+            "Soll": debits[i][0],
+            "Haben": credits[j][0],
+        }
+        for i, j, amount in pairs
+    ]
 
 
 def _format_conversion_rate(transaction: dict[str, Any], currency_code: str) -> str:
@@ -283,30 +303,6 @@ def _format_conversion_rate(transaction: dict[str, Any], currency_code: str) -> 
     if raw in (None, "", "1", "1.0"):
         return ""
     return str(raw).strip()
-
-
-def _row_from_pair(
-    base: dict[str, str],
-    debit: dict[str, Any],
-    credit: dict[str, Any],
-    ledger_lookup: dict[str, str],
-    warnings: list[str],
-    ctx: str,
-    *,
-    amount_side: str = "credit",
-) -> dict[str, str]:
-    soll = _account_number(str(debit.get("accountId") or ""), ledger_lookup, warnings, ctx)
-    haben = _account_number(str(credit.get("accountId") or ""), ledger_lookup, warnings, ctx)
-    description = str(debit.get("description") or credit.get("description") or "").strip()
-    source = debit if amount_side == "debit" else credit
-    amount = format_rombro_amount(_detail_amount(source))
-    return {
-        **base,
-        "Beschreibung": description,
-        "Betrag": amount,
-        "Soll": soll,
-        "Haben": haben,
-    }
 
 
 def write_rombro_csv(path: Path, rows: list[dict[str, str]]) -> None:

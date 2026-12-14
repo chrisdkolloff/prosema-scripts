@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import json
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -97,37 +99,82 @@ def test_outgoing_one_debit_multiple_credits():
     assert all(r["Soll"] == "153" for r in rows)
     assert all(r["Haben"] == "3200" for r in rows)
     amounts = sorted(Decimal(r["Betrag"]) for r in rows)
-    assert amounts == [Decimal("81"), Decimal("1000")]
+    assert amounts == [Decimal(81), Decimal(1000)]
 
 
-def test_multi_multi_skipped_with_warning():
+def _amounts_by_account(rows, side):
+    totals = defaultdict(Decimal)
+    for row in rows:
+        totals[row[side]] += Decimal(row["Betrag"])
+    return dict(totals)
+
+
+def test_multi_multi_preserves_both_sides_by_account():
     txn = _load("incoming_multi_multi.json")
     warnings: list[str] = []
+    ledger = {"acc-debit-a": "3200", "acc-debit-b": "2200", "acc-debit-c": "125",
+              "acc-credit": "2800"}
     rows = transaction_to_rombro_rows(
-        txn,
-        ledger_lookup={"acc-debit-a": "1", "acc-credit": "2"},
-        currency_lookup=CURRENCY,
-        warnings=warnings,
+        txn, ledger_lookup=ledger, currency_lookup=CURRENCY, warnings=warnings
+    )
+    assert not warnings
+    assert _amounts_by_account(rows, "Soll") == {
+        "3200": Decimal(66), "2200": Decimal("5.35"), "125": Decimal("91.35")
+    }
+    assert _amounts_by_account(rows, "Haben") == {"2800": Decimal("162.70")}
+    assert {row["Belegnummer"] for row in rows} == {"RE1011"}
+
+
+def _posting(account, side, amount):
+    return {"accountId": account, "debitCredit": side, "amount": amount}
+
+
+def test_repeated_accounts_on_both_sides_do_not_make_self_bookings():
+    txn = _load("incoming_multi_multi.json")
+    txn["transactionDetails"] = [
+        _posting("A", "DEBIT", "5"), _posting("B", "DEBIT", "5"),
+        _posting("C", "DEBIT", "5"), _posting("C", "CREDIT", "5"),
+        _posting("B", "CREDIT", "5"), _posting("A", "CREDIT", "5"),
+    ]
+    ledger = {"A": "1", "B": "2", "C": "3"}
+    warnings: list[str] = []
+    rows = transaction_to_rombro_rows(
+        txn, ledger_lookup=ledger, currency_lookup=CURRENCY, warnings=warnings
+    )
+    assert not warnings
+    assert all(row["Soll"] != row["Haben"] for row in rows)
+    assert _amounts_by_account(rows, "Soll") == _amounts_by_account(rows, "Haben")
+    assert _amounts_by_account(rows, "Soll") == dict.fromkeys(ledger.values(), Decimal(5))
+
+
+@pytest.mark.parametrize(("number", "reference"), [(1193, "WC-TX-1193"), (1162, "WC-TX-1162"),
+                                                  (None, "WC-ID-stable-id")])
+def test_missing_external_record_number_uses_stable_reference(number, reference):
+    txn = _load("incoming_two_line.json")
+    txn.update(externalRecordNumber=" ", transactionNumber=number, id="stable-id")
+    warnings: list[str] = []
+    rows = transaction_to_rombro_rows(
+        txn, ledger_lookup=LEDGER, currency_lookup=CURRENCY, warnings=warnings
+    )
+    assert [row["Belegnummer"] for row in rows] == [reference]
+    assert "Ersatzreferenz" in warnings[0]
+
+
+@pytest.mark.parametrize(("details", "warning"), [
+    ([_posting("A", "DEBIT", "5"), _posting("B", "CREDIT", "6")], "Summe Soll"),
+    ([_posting("A", "DEBIT", "5"), _posting("X", "CREDIT", "5")], "Kontonummer"),
+    ([_posting("A", "DEBIT", "5"), _posting("A", "CREDIT", "5")], "dasselbe Konto"),
+    ([_posting("A", "DEBIT", "NaN"), _posting("B", "CREDIT", "5")], "Buchungsbetrag"),
+])
+def test_unsafe_transactions_are_never_partially_exported(details, warning):
+    txn = _load("incoming_two_line.json")
+    txn["transactionDetails"] = details
+    warnings: list[str] = []
+    rows = transaction_to_rombro_rows(
+        txn, ledger_lookup={"A": "1", "B": "2"}, currency_lookup=CURRENCY, warnings=warnings
     )
     assert rows == []
-    assert any("mehrere Soll- und Haben" in w for w in warnings)
-
-
-def test_missing_external_record_number_skipped():
-    txn = _load("incoming_two_line.json")
-    txn = dict(txn)
-    txn["externalRecordNumber"] = ""
-    warnings: list[str] = []
-    assert (
-        transaction_to_rombro_rows(
-            txn,
-            ledger_lookup=LEDGER,
-            currency_lookup=CURRENCY,
-            warnings=warnings,
-        )
-        == []
-    )
-    assert any("externalRecordNumber" in w for w in warnings)
+    assert warning in warnings[0]
 
 
 class _FakeClient:
@@ -242,3 +289,29 @@ def test_export_rombro_csv_integration(tmp_path, monkeypatch):
     assert path.is_file()
     assert stats.rows_written == 1
     assert stats.transactions_seen == 1
+
+
+def test_export_job_writes_balanced_split_and_fallback_in_one_csv(tmp_path, monkeypatch):
+    from app.accounting_rombro_export import run_export_job
+
+    monkeypatch.setattr("app.accounting_rombro_export.EXPORT_DIR", tmp_path)
+    missing = _load("incoming_two_line.json")
+    missing.update(externalRecordNumber="", transactionNumber="1162")
+    split = _load("incoming_multi_multi.json")
+    split["transactionDetails"] = [
+        _posting("acc-debit-1411", "DEBIT", "30"),
+        _posting("acc-debit-153", "DEBIT", "20"),
+        _posting("acc-credit-904", "CREDIT", "20"),
+        _posting("acc-credit-3200", "CREDIT", "30"),
+    ]
+    result = run_export_job(_FakeClient([missing, split]), {
+        "artifact_id": "00000000-0000-0000-0000-000000000001", "date_from": "2025-01-01",
+        "date_to": "2027-01-01", "include_drafts": True, "include_storno": False,
+    })
+    assert result["transactions_skipped"] == 0
+    assert result["row_count"] == 3
+    assert result["warning_count"] == 1
+    with (tmp_path / result["filename"]).open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        assert reader.fieldnames == list(ROMBRO_COLUMNS)
+        assert {row["Belegnummer"] for row in reader} == {"RE1011", "WC-TX-1162"}

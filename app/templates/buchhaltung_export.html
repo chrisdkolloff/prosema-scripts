@@ -8,7 +8,7 @@
   <h1 class="mb-3">Buchhaltungsexport</h1>
   <p class="text-body-secondary mb-4">
     Buchungen aus weclapp für den gewählten Zeitraum als CSV im Rombro-Format exportieren.
-    Belegnummer ist die <strong>externe Belegnummer</strong> aus weclapp.
+    Die externe Belegnummer aus weclapp hat Vorrang. Fehlt sie, verwendet der Export eine nachvollziehbare Ersatzreferenz.
   </p>
 
   {% if blocked %}
