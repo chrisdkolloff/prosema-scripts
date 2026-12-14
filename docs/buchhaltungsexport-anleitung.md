@@ -1,6 +1,6 @@
 # Buchhaltungsexport – Anleitung & FAQ
 
-*Stand: September 2026. Für die Schulungs-Website / interne Hilfe.*
+*Stand: Dezember 2026. Für die Schulungs-Website / interne Hilfe.*
 
 Der Buchhaltungsexport holt Buchungen aus weclapp für einen Datumsbereich und erzeugt eine CSV im Rombro-Format für die Treuhand. Es wird nichts in weclapp geändert — nur gelesen und lokal als Datei abgelegt.
 
@@ -12,9 +12,9 @@ Unter «Finanzen» in der Navigation.
 ## Kurz: Ablauf
 
 1. Von- und Bis-Datum wählen (Kalenderfelder, Format ISO im Browser).
-2. Optional: «Entwürfe einschließen» / «Storno-Buchungen einschließen» setzen oder abwählen.
+2. Bei Bedarf «Entwürfe einschliessen» abwählen. Stornos werden immer mitgenommen.
 3. «Export starten» — ein Hintergrundjob liest weclapp.
-4. Status wartet (Seite aktualisiert sich per HTMX), dann «CSV herunterladen».
+4. Status abwarten, dann «CSV herunterladen». Bei nicht darstellbaren Sätzen bleibt der Download gesperrt.
 5. Hinweise aufklappen, wenn Buchungen übersprungen oder auffällig waren.
 
 
@@ -33,7 +33,7 @@ Der Export läuft mit deinem persönlichen Token — nicht geteilt zwischen Benu
 | --- | --- |
 | Von / Bis | Buchungsdatum in weclapp (`transactionDate`), inklusive Endtag bis 23:59:59 (Europe/Zurich) |
 | Entwürfe einschließen | Standard: an — Entwürfe (`draft` / Status DRAFT) mit exportieren |
-| Storno-Buchungen einschließen | Standard: aus — Storno-Buchungen (`reverseTransaction`) weglassen |
+| Storno-Buchungen | Immer enthalten, sofern im gewählten Zeitraum und im gewählten Entwurfsfilter |
 
 «Von» darf nicht nach «Bis» liegen.
 
@@ -46,13 +46,12 @@ Belegnummer, Datum, Beschreibung, Betrag, Währung, Wechselkurs, Soll, Haben, MW
 
 Wichtig:
 
-- Belegnummer = externe Belegnummer aus weclapp (`externalRecordNumber`), nicht die interne Buchungsnummer.
-- Fehlt die externe Belegnummer, wird die ganze Buchung übersprungen (Hinweis in der Liste).
+- Die externe Belegnummer aus weclapp (`externalRecordNumber`) hat Vorrang. Fehlt sie, nutzt der Export `WC-TX-<Transaktionsnummer>` oder ersatzweise `WC-ID-<weclapp-ID>`. Der Export kennzeichnet jede Ersatzreferenz in den Hinweisen.
 - Soll/Haben = Kontonummern aus dem weclapp-Kontenplan.
 - MWST Code und MWST Konto sind in PROSEMA derzeit immer leer — ggf. in Rombro nachpflegen.
 - CHF: Wechselkurs-Spalte leer; Fremdwährung: Kurs aus weclapp, wenn gesetzt.
 
-Einfache Buchungen (1 Soll, 1 Haben) → eine CSV-Zeile. Mehrere Zeilen auf einer Seite (z. B. 1 Haben, mehrere Soll) → mehrere CSV-Zeilen mit aufgeteilten Beträgen. Buchungen mit mehreren Soll- und mehreren Haben-Zeilen werden nicht automatisch gemappt und erscheinen als übersprungen mit Hinweis.
+Einfache Buchungen ergeben eine CSV-Zeile. Bei ausgeglichenen Mehrzeilenbuchungen bleiben die Kontosalden erhalten; die CSV zerlegt sie in Zeilen mit je einem Soll- und einem Habenkonto. Die Paarung ist technisch bedingt und stellt keine fachlich nachgewiesene Gegenkontenzuordnung dar. Die Zeilen eines Satzes behalten dieselbe Belegreferenz. Es wird kein Verrechnungskonto ergänzt. Ist eine vollständige Aufteilung ohne Buchung eines Kontos gegen sich selbst unmöglich, werden die gegenläufigen Soll- und Habenbeträge je Konto saldiert und im Exporthinweis betragsgenau ausgewiesen. Die Originalbuchung in weclapp bleibt unverändert. Pro Buchung vergleicht der Export zusätzlich die Nettobewegung je Konto mit dem Journal; eine Abweichung sperrt den Download.
 
 
 ## Job-Status
@@ -60,7 +59,8 @@ Einfache Buchungen (1 Soll, 1 Haben) → eine CSV-Zeile. Mehrere Zeilen auf eine
 | Status | Was tun |
 | --- | --- |
 | Wartet / Läuft | Seite offen lassen oder später mit `?job=…` in der URL zurück |
-| Erfolgreich | Zusammenfassung (Zeilen, gelesene Buchungen, übersprungen) + Download |
+| Erfolgreich | Zusammenfassung der berücksichtigten Buchungen + Download |
+| Nicht zur Übergabe freigegeben | Nicht darstellbare Buchungen prüfen; kein Teil-CSV |
 | Fehlgeschlagen | Fehlertext; «Erneut versuchen», Token/Lizenz prüfen |
 
 Die CSV liegt serverseitig unter einer Job-ID. Wenn die Datei später fehlt («Exportdatei nicht mehr vorhanden»), Export erneut starten.
@@ -86,20 +86,19 @@ Zeitraum prüfen (weclapp-Datum, nicht Belegdatum anderer Systeme). Entwürfe st
 
 Typische Gründe in «Hinweise»:
 
-- externe Belegnummer fehlt;
-- keine oder unvollständige Buchungszeilen;
-- mehrere Soll- und mehrere Haben-Zeilen (nicht unterstütztes Muster);
-- Kontonummer im Kontenplan nicht gefunden (Soll/Haben leer, trotzdem evtl. Zeile).
+- weder Belegnummer noch eindeutige Ersatzreferenz vorhanden;
+- unvollständige, ungültige oder unausgeglichene Buchungszeilen;
+- fehlendes Konto oder vollständiger Ausgleich innerhalb desselben Kontos ohne Nettobuchung.
 
-In weclapp Beleg pflegen oder Buchung vereinfachen, dann Zeitraum erneut exportieren.
+Die Ursache fachlich prüfen. Mehrzeilige Buchungen nicht allein für den Export in weclapp umschreiben.
 
 ### Soll ≠ Haben in der Hinweisliste
 
-Bei 1:1-Buchungen: Warnung, Export trotzdem. Bei aufgespaltenen Mehrzeilen-Buchungen: Summenabweichung — Zeilen werden einzeln exportiert, Hinweis lesen.
+Der gesamte Lauf bleibt für den Download gesperrt. Es werden keine Differenzbeträge ergänzt und keine Teil-CSV bereitgestellt.
 
 ### Storno mit exportieren?
 
-Checkbox «Storno-Buchungen einschließen» — sonst werden Storno-Buchungen weggelassen.
+Ja. Stornos können nicht mehr separat abgewählt werden.
 
 ### Entwürfe absichtlich weglassen?
 
@@ -124,4 +123,4 @@ Buchhaltungsexport ist nur Finanz-Buchungsjournal → Rombro. Kein Bezug zu [Art
 
 ## Kurz für die Schulung
 
-> Token setzen, Von/Bis wählen, Entwürfe/Storno bewusst setzen, exportieren, Hinweise lesen, CSV an die Treuhand. Belegnummer = externe Belegnummer in weclapp — ohne die Nummer keine Zeile. Komplexe Mehr-Mehr-Buchungen manuell in weclapp klären.
+> Token setzen, Von/Bis wählen, prüfen ob Entwürfe eingeschlossen sein sollen, Export starten, Hinweise lesen. Stornos sind immer enthalten. Ersatzreferenzen und übersprungene Sätze in den Hinweisen prüfen. Vor dem Import ins Zielsystem einen Probeimport ausführen.

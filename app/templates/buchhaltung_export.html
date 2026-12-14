@@ -8,7 +8,7 @@
   <h1 class="mb-3">Buchhaltungsexport</h1>
   <p class="text-body-secondary mb-4">
     Buchungen aus weclapp für den gewählten Zeitraum als CSV im Rombro-Format exportieren.
-    Belegnummer ist die <strong>externe Belegnummer</strong> aus weclapp.
+    Stornos werden immer berücksichtigt. Die externe Belegnummer aus weclapp hat Vorrang. Fehlt sie, verwendet der Export eine nachvollziehbare Ersatzreferenz.
   </p>
 
   {% if blocked %}
@@ -64,19 +64,6 @@
         />
         <label class="form-check-label" for="include_drafts">
           Entwürfe einschließen
-        </label>
-      </div>
-      <div class="form-check">
-        <input
-          class="form-check-input"
-          type="checkbox"
-          id="include_storno"
-          name="include_storno"
-          value="1"
-          {% if form_include_storno %}checked{% endif %}
-        />
-        <label class="form-check-label" for="include_storno">
-          Storno-Buchungen einschließen
         </label>
       </div>
     </div>
