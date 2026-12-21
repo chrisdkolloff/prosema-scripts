@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Lageretiketten — PROSEMA{% endblock %}
+{% block breadcrumb %}
+<li class="breadcrumb-item"><a href="/">Home</a></li>
+<li class="breadcrumb-item active"><span>Lageretiketten</span></li>
+{% endblock %}
+{% block content %}
+<h1 class="mb-2">Lageretiketten</h1>
+<p class="text-body-secondary">Artikel suchen, auswählen und die Etiketten als PDF herunterladen.</p>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h2 class="h5">Zwei Etiketten pro Artikel</h2>
+    <p class="mb-1">Barcode und Artikelnummer auf der ersten Seite; Produktbild, Matchcode und Kurztext auf der zweiten Seite.</p>
+    <p class="text-body-secondary mb-0">Je Seite 57 × 19 mm. Beim Drucken «Tatsächliche Grösse» / 100 % wählen und einseitig drucken.</p>
+  </div>
+</div>
+
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+
+{% if not snapshot %}
+<div class="alert alert-info">
+  Noch keine Artikeldaten vorhanden. Bitte in der <a href="/artikel-uebersicht">Artikelübersicht</a> zuerst eine neue Abfrage starten.
+</div>
+{% else %}
+<form method="get" action="/etiketten" class="card mb-4">
+  <div class="card-body">
+    <div class="row g-3 align-items-end">
+      <div class="col-md-3">
+        <label for="label-field" class="form-label">Suchen nach</label>
+        <select id="label-field" name="field" class="form-select">
+          {% for key, title in search_fields.items() %}
+          <option value="{{ key }}" {% if key == field %}selected{% endif %}>{{ title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label for="label-query" class="form-label">Artikelnummer, Matchcode oder Warengruppe</label>
+        <input id="label-query" name="q" value="{{ query }}" class="form-control" maxlength="200" required
+               placeholder="z. B. 020.020.1850, DSAC oder Winkelprofile">
+      </div>
+      <div class="col-md-3"><button type="submit" class="btn btn-primary w-100">Artikel suchen</button></div>
+    </div>
+    <p class="form-text mb-0">Auch Teilbegriffe sind möglich. Warengruppen können als Name oder Code (z. B. 020 oder 020.020) gesucht werden.</p>
+  </div>
+</form>
+<p class="small text-body-secondary">
+  Artikelstand: {{ format_timestamp(snapshot.created_at) }} ·
+  <a href="/artikel-uebersicht">Artikeldaten aktualisieren</a>. Die Suche enthält auch Artikel ohne Lagerbestand.
+</p>
+{% if not images_configured %}
+<div class="alert alert-info">Es ist noch kein Bilderordner hinterlegt. Die Etiketten können bereits erstellt werden; die Bildfelder bleiben frei.</div>
+{% endif %}
+
+{% if query and not error %}
+{% if total %}
+<form id="label-selection" method="post" action="/etiketten/pdf" data-max-articles="{{ max_articles }}">
+  <input type="hidden" name="snapshot_id" value="{{ snapshot.id }}">
+  <input type="hidden" name="field" value="{{ field }}">
+  <input type="hidden" name="q" value="{{ query }}">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <h2 class="h5 mb-0">{{ total }} Artikel gefunden</h2>
+    <div class="d-flex gap-2 align-items-center">
+      <span id="label-selection-count" class="small" aria-live="polite"></span>
+      <button type="button" id="label-clear-selection" class="btn btn-outline-secondary">Auswahl löschen</button>
+      <button type="submit" id="label-download" class="btn btn-primary">PDF herunterladen</button>
+    </div>
+  </div>
+  {% if pages > 1 %}
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <span>Artikel {{ first_result }}–{{ last_result }} von {{ total }} · Seite {{ page }} von {{ pages }}</span>
+    <nav aria-label="Trefferseiten" class="d-flex gap-2">
+      {% if previous_url %}<a class="btn btn-outline-secondary" href="{{ previous_url }}">Zurück</a>{% endif %}
+      {% if next_url %}<a class="btn btn-outline-secondary" href="{{ next_url }}">Weiter</a>{% endif %}
+    </nav>
+  </div>
+  <p class="small text-body-secondary">Die Auswahl bleibt beim Blättern erhalten. Pro PDF sind bis zu {{ max_articles }} Artikel möglich.</p>
+  {% endif %}
+  <p class="small text-body-secondary">Fehlende Bilder und Textfelder bleiben frei. Sehr lange Kurztexte werden mit «…» gekürzt.</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead><tr>
+        <th><input id="label-select-all" class="form-check-input" type="checkbox" checked aria-label="Alle angezeigten Artikel auswählen"></th>
+        <th>Artikelnummer</th><th>Matchcode</th><th>Kurztext I</th><th>Warengruppe</th>
+      </tr></thead>
+      <tbody>
+      {% for article in articles %}
+      <tr>
+        <td><input class="form-check-input label-article" type="checkbox" name="article_ids" value="{{ article.id }}" checked aria-label="Artikel {{ article.number }} auswählen"></td>
+        <td class="text-nowrap">{{ article.number }}</td>
+        <td>{{ article.matchcode or '—' }}</td>
+        <td>
+          {{ article.short_text or '—' }}
+          {% if article.text_shortened %}<span class="badge text-bg-warning">Text wird gekürzt</span>{% endif %}
+        </td>
+        <td>{{ article.group or '—' }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</form>
+<p id="label-download-status" class="mt-3" role="status" aria-live="polite"></p>
+{% else %}
+<div class="alert alert-info">Keine Artikel gefunden. Bitte Suchbegriff oder Suchfeld ändern.</div>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block extra_scripts %}<script src="/static/js/labels.js?v={{ app_version }}" defer></script>{% endblock %}

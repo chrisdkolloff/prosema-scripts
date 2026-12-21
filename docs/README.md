@@ -13,6 +13,7 @@ Start with [`../AGENTS.md`](../AGENTS.md) (branches, release, safety rules).
 | [artikel-registrierung-anleitung.md](artikel-registrierung-anleitung.md) | End users — register articles |
 | [artikel-registrierung.md](artikel-registrierung.md) | Developers — acceptance criteria, deploy order |
 | [artikel-uebersicht.md](artikel-uebersicht.md) | Snapshots / article overview |
+| [lageretiketten.md](lageretiketten.md) | Lageretiketten suchen, auswählen und als PDF herunterladen |
 | [bezugsquellenregistrierung-anleitung.md](bezugsquellenregistrierung-anleitung.md) | Supply source registration |
 | [buchhaltungsexport-anleitung.md](buchhaltungsexport-anleitung.md) | Accounting export |
 | [noa-artikel-assistent.md](noa-artikel-assistent.md) | Article assistant |

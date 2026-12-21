@@ -73,6 +73,13 @@ LANDING_TOOLS: tuple[dict[str, object], ...] = (
         "refresh_needs_weclapp": True,
     },
     {
+        "name": "Lageretiketten",
+        "href": "/etiketten",
+        "description": "Artikel suchen und Lageretiketten als PDF im Format 57 × 19 mm herunterladen.",
+        "needs_weclapp": False,
+        "refresh_needs_weclapp": False,
+    },
+    {
         "name": "Bezugsquellenregistrierung",
         "href": "/bezugsquellen/neu",
         "description": "Bezugsquellen prüfen, mit weclapp abgleichen und Preise schreiben oder als CSV für den Assistenten erzeugen.",

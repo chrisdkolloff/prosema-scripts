@@ -24,12 +24,15 @@ dependencies = [
     "httpx",
     "cryptography",
     "azure-identity",
+    "reportlab>=4.4,<5",
+    "pillow>=11,<13",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest",
     "ruff",
+    "pypdf>=5,<7",
 ]
 
 [tool.setuptools.packages.find]
