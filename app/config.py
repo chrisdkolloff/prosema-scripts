@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     assistant_max_tool_turns: int = 4
     assistant_strict_schema: bool = True
     assistant_name: str = "Noa"
+    # Server-side image sources for warehouse labels.
+    label_images_dir: str = ""
+    label_images_sharepoint_url: str = (
+        "https://prosemaag.sharepoint.com/sites/ProsemaAG/Freigegebene%20Dokumente/"
+        "03_Lieferanten/D/Dural/Bilder%20Preisliste"
+    )
+    label_images_excluded_articles: list[str] = ["060.040.0040"]
 
     @field_validator("environment", mode="before")
     @classmethod

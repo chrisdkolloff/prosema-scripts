@@ -1,7 +1,18 @@
 # PROSEMA release history — edit this file to bump the version and document changes.
 # The top-level `version` is shown in the site header; `[[releases]]` entries appear on /changelog.
 
-version = "1.4.10"
+version = "1.4.11"
+
+[[releases]]
+version = "1.4.11"
+date = "2026-12-21"
+summary = "Lageretiketten als PDF selbst erstellen"
+changes = [
+  "Artikel nach Artikelnummer, Matchcode oder Warengruppe suchen und per Häkchen auswählen.",
+  "Auswahl beim Blättern erhalten und je Etikette eine PDF-Seite mit 57 x 19 mm herunterladen.",
+  "Produktbilder aus dem bestehenden SharePoint-Bilderordner ergänzen; fehlende Bilder bleiben frei.",
+]
+
 
 [[releases]]
 version = "1.4.10"

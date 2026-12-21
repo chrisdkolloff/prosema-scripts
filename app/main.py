@@ -29,6 +29,7 @@ from app.routes import batches as batches_routes
 from app.routes import einstellungen as einstellungen_routes
 from app.routes import gruppen as gruppen_routes
 from app.routes import jobs as jobs_routes
+from app.routes import labels as labels_routes
 from app.routes import pages as pages_routes
 from app.routes import snapshots as snapshots_routes
 from app.routes import supply_exports as supply_exports_routes
@@ -124,6 +125,7 @@ app.include_router(jobs_routes.router)
 app.include_router(gruppen_routes.router)
 app.include_router(einstellungen_routes.router)
 app.include_router(tools_routes.router)
+app.include_router(labels_routes.router)
 app.include_router(shopify_images_routes.router)
 app.include_router(batches_routes.router)
 app.include_router(snapshots_routes.router)
